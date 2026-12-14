@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://fdc-vps.taile6aa3d.ts.net:8443; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>FDC PET · Acompanhamento de campo</title>
 <style>
@@ -69,9 +71,9 @@
     <table>
       <thead><tr>
         <th>Entrevistadora</th><th>Cidade / instrumento</th><th class="n">Cota</th><th class="n">Completas</th>
-        <th class="n">Aprovadas</th><th class="n">Reprovadas</th><th class="n">Pendentes</th><th>Última</th>
+        <th class="n">Aprovadas</th><th class="n">Reprovadas</th><th class="n">Pendentes</th><th class="n">Refazer</th><th>Última</th>
       </tr></thead>
-      <tbody id="linhas"><tr><td colspan="8">Carregando…</td></tr></tbody>
+      <tbody id="linhas"><tr><td colspan="9">Carregando…</td></tr></tbody>
     </table>
   </div>
 
@@ -81,9 +83,9 @@
 <script>
 const API = "https://fdc-vps.taile6aa3d.ts.net:8443/api";
 const $ = (id) => document.getElementById(id);
-const fmt = (n) => (n ?? 0).toLocaleString("pt-BR");
+const fmt = (n) => (Number(n) || 0).toLocaleString("pt-BR");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const dataBR = (iso) => { if (!iso) return "—"; const [a, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}`; };
+const dataBR = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? "")); return m ? esc(`${m[3]}/${m[2]}`) : "—"; };
 let ultimoCarimbo = null;
 
 function card(rotulo, num, det, frac) {
@@ -93,37 +95,39 @@ function card(rotulo, num, det, frac) {
 
 function bloco(b) {
   if (!b) return { n: "—", det: "sem dados" };
-  return { n: fmt(b.validas), det: `${fmt(b.aprovadas)} aprovadas · ${fmt(b.pendentes)} a checar · ${fmt(b.reprovadas)} reprovadas` };
+  return { n: fmt(b.validas), det: `${fmt(b.aprovadas)} aprovadas · ${fmt(b.pendentes)} a checar · ${fmt(b.refazer)} a refazer · ${fmt(b.reprovadas)} reprovadas` };
 }
 
 function render(d) {
   ultimoCarimbo = d.atualizado_em;
-  const [dia, hora] = (d.atualizado_em || "").split("T");
-  $("atualizado").textContent = d.atualizado_em ? `Atualizado em ${dataBR(dia)} às ${hora}` : "";
+  const [dia, hora] = String(d.atualizado_em || "").split("T");
+  // textContent não interpreta HTML: aqui o texto cru (sem esc) evita "&amp;" visível
+  const dm = /^(\d{4})-(\d{2})-(\d{2})/.exec(dia);
+  $("atualizado").textContent = dm ? `Atualizado em ${dm[3]}/${dm[2]} às ${String(hora || "").slice(0, 5)}` : "";
   const t = bloco(d.telefone), p = bloco(d.presencial);
   const ac = d.autocoleta || {}, em = ac.email || {}, wa = ac.whatsapp || {};
   $("kpis").innerHTML =
-    card("Total (presencial + telefone)", `${fmt(d.total)} <small>/ ${fmt(d.meta)}</small>`, `faltam ${fmt(d.falta)}`, d.meta ? d.total / d.meta : null) +
+    card("Total (presencial + telefone)", `${fmt(d.total)} <small>/ ${fmt(d.meta)}</small>`, `faltam ${fmt(d.falta)}`, Number(d.meta) ? Number(d.total) / Number(d.meta) : null) +
     card("Presencial", p.n, p.det) +
     card("Telefone", t.n, t.det) +
     card("Autocoleta", fmt((em.completa || 0) + (wa.completa || 0)),
          `e-mail ${fmt(em.completa)} completas · ${fmt(em.incompleta)} incompletas<br>WhatsApp ${fmt(wa.completa)} completas · ${fmt(wa.incompleta)} incompletas`);
 
   const linhas = [...(d.entrevistadoras || [])];
-  const grupos = {};
-  for (const e of linhas) (grupos[e.modo] ??= []).push(e);
+  const grupos = Object.create(null);
+  for (const e of linhas) (grupos[String(e.modo)] ??= []).push(e);
   let html = "";
   for (const modo of Object.keys(grupos).sort()) {
-    const g = grupos[modo].sort((a, b) => (b.completas - a.completas) || a.nome.localeCompare(b.nome, "pt-BR"));
+    const g = grupos[modo].sort((a, b) => (b.completas - a.completas) || String(a.nome).localeCompare(String(b.nome), "pt-BR"));
     const soma = g.reduce((s, e) => s + (e.completas || 0), 0);
-    html += `<tr class="grupo"><td colspan="3">${esc(modo)}</td><td class="n">${fmt(soma)}</td><td colspan="4"></td></tr>`;
+    html += `<tr class="grupo"><td colspan="3">${esc(modo)}</td><td class="n">${fmt(soma)}</td><td colspan="5"></td></tr>`;
     for (const e of g) {
-      const cota = e.cota ? `${fmt(e.cota)}<span class="cota"><i style="width:${Math.min(100, 100 * e.completas / e.cota).toFixed(0)}%"></i></span>` : "—";
+      const cota = Number(e.cota) ? `${fmt(e.cota)}<span class="cota"><i style="width:${Math.min(100, 100 * Number(e.completas) / Number(e.cota)).toFixed(0)}%"></i></span>` : "—";
       html += `<tr><td>${esc(e.nome)}</td><td>${esc(e.local)}</td><td class="n">${cota}</td><td class="n">${fmt(e.completas)}</td>` +
-              `<td class="n">${fmt(e.aprovadas)}</td><td class="n">${fmt(e.reprovadas)}</td><td class="n">${fmt(e.pendentes)}</td><td>${dataBR(e.ultima)}</td></tr>`;
+              `<td class="n">${fmt(e.aprovadas)}</td><td class="n">${fmt(e.reprovadas)}</td><td class="n">${fmt(e.pendentes)}</td><td class="n">${fmt(e.refazer)}</td><td>${dataBR(e.ultima)}</td></tr>`;
     }
   }
-  $("linhas").innerHTML = html || `<tr><td colspan="8">Sem entrevistas ainda.</td></tr>`;
+  $("linhas").innerHTML = html || `<tr><td colspan="9">Sem entrevistas ainda.</td></tr>`;
 }
 
 async function carregar() {
@@ -170,7 +174,10 @@ $("btn").addEventListener("click", async () => {
     const d = await r.json().catch(() => ({}));
     if (r.status === 202) return acompanhar();
     if (r.status === 409) { aviso("Já há uma atualização em andamento."); return acompanhar(); }
-    aviso(d.erro || `Não foi possível atualizar (erro ${r.status}).`, "erro");
+    if (r.status === 429 && d.limite_diario) aviso("Limite de atualizações pelo painel atingido hoje. Tente amanhã.", "erro");
+    else if (r.status === 429) aviso(`Aguarde ${Math.floor((Number(d.espera_s) || 0) / 60) + 1} min para pedir de novo.`, "erro");
+    else if (r.status === 503) aviso("Atualização pelo painel indisponível no momento.", "erro");
+    else aviso(`Não foi possível atualizar (erro ${r.status}).`, "erro");
   } catch {
     aviso("Não consegui falar com o servidor agora.", "erro");
   }
