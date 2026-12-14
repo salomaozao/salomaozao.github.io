@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>FDC PET · Acompanhamento de campo</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e4e2dc;
+    --accent: #1f5f8b; --accent-soft: #dbe8f1; --ok: #2f7d4f; --warn: #a15c07; --err: #a8322d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1d; --ink: #ecebe7; --muted: #9b9a95; --line: #33322f;
+            --accent: #7fb3d9; --accent-soft: #23384a; --ok: #6cc08f; --warn: #e3a35a; --err: #e7817c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .acoes { display: flex; align-items: center; gap: 12px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 9px 16px;
+           background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  .msg { font-size: 13px; color: var(--muted); min-height: 1.2em; }
+  .msg.erro { color: var(--err); } .msg.ok { color: var(--ok); }
+  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 22px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .rot { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .num { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .num small { font-size: 15px; color: var(--muted); font-weight: 500; }
+  .det { font-size: 13px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .barra { height: 6px; background: var(--accent-soft); border-radius: 3px; margin-top: 10px; overflow: hidden; }
+  .barra > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  h2 { font-size: 16px; margin: 28px 0 10px; }
+  .tabela { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  td.n, th.n { text-align: right; }
+  tr:last-child td { border-bottom: 0; }
+  tr.grupo td { background: var(--bg); font-weight: 600; font-size: 13px; }
+  .cota { display: inline-block; width: 56px; height: 5px; background: var(--accent-soft); border-radius: 3px;
+          vertical-align: middle; margin-left: 6px; overflow: hidden; }
+  .cota > i { display: block; height: 100%; background: var(--accent); }
+  footer { margin-top: 24px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>FDC PET · Acompanhamento de campo</h1>
+      <div class="sub" id="atualizado">Carregando…</div>
+    </div>
+    <div class="acoes">
+      <span class="msg" id="msg"></span>
+      <button id="btn" type="button">Atualizar base</button>
+    </div>
+  </header>
+
+  <section class="grade" id="kpis" aria-live="polite"></section>
+
+  <h2>Por entrevistadora</h2>
+  <div class="tabela">
+    <table>
+      <thead><tr>
+        <th>Entrevistadora</th><th>Cidade / instrumento</th><th class="n">Cota</th><th class="n">Completas</th>
+        <th class="n">Aprovadas</th><th class="n">Reprovadas</th><th class="n">Pendentes</th><th>Última</th>
+      </tr></thead>
+      <tbody id="linhas"><tr><td colspan="8">Carregando…</td></tr></tbody>
+    </table>
+  </div>
+
+  <footer>Números agregados da pesquisa FDC PET. "Atualizar base" puxa os dados mais recentes (SurveyMonkey, Kobo e telefone) e republica as planilhas no SharePoint; leva alguns minutos.</footer>
+</main>
+
+<script>
+const API = "https://fdc-vps.taile6aa3d.ts.net:8443/api";
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n ?? 0).toLocaleString("pt-BR");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dataBR = (iso) => { if (!iso) return "—"; const [a, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}`; };
+let ultimoCarimbo = null;
+
+function card(rotulo, num, det, frac) {
+  const barra = frac == null ? "" : `<div class="barra"><i style="width:${Math.min(100, frac * 100).toFixed(1)}%"></i></div>`;
+  return `<div class="card"><div class="rot">${rotulo}</div><div class="num">${num}</div><div class="det">${det}</div>${barra}</div>`;
+}
+
+function bloco(b) {
+  if (!b) return { n: "—", det: "sem dados" };
+  return { n: fmt(b.validas), det: `${fmt(b.aprovadas)} aprovadas · ${fmt(b.pendentes)} a checar · ${fmt(b.reprovadas)} reprovadas` };
+}
+
+function render(d) {
+  ultimoCarimbo = d.atualizado_em;
+  const [dia, hora] = (d.atualizado_em || "").split("T");
+  $("atualizado").textContent = d.atualizado_em ? `Atualizado em ${dataBR(dia)} às ${hora}` : "";
+  const t = bloco(d.telefone), p = bloco(d.presencial);
+  const ac = d.autocoleta || {}, em = ac.email || {}, wa = ac.whatsapp || {};
+  $("kpis").innerHTML =
+    card("Total (presencial + telefone)", `${fmt(d.total)} <small>/ ${fmt(d.meta)}</small>`, `faltam ${fmt(d.falta)}`, d.meta ? d.total / d.meta : null) +
+    card("Presencial", p.n, p.det) +
+    card("Telefone", t.n, t.det) +
+    card("Autocoleta", fmt((em.completa || 0) + (wa.completa || 0)),
+         `e-mail ${fmt(em.completa)} completas · ${fmt(em.incompleta)} incompletas<br>WhatsApp ${fmt(wa.completa)} completas · ${fmt(wa.incompleta)} incompletas`);
+
+  const linhas = [...(d.entrevistadoras || [])];
+  const grupos = {};
+  for (const e of linhas) (grupos[e.modo] ??= []).push(e);
+  let html = "";
+  for (const modo of Object.keys(grupos).sort()) {
+    const g = grupos[modo].sort((a, b) => (b.completas - a.completas) || a.nome.localeCompare(b.nome, "pt-BR"));
+    const soma = g.reduce((s, e) => s + (e.completas || 0), 0);
+    html += `<tr class="grupo"><td colspan="3">${esc(modo)}</td><td class="n">${fmt(soma)}</td><td colspan="4"></td></tr>`;
+    for (const e of g) {
+      const cota = e.cota ? `${fmt(e.cota)}<span class="cota"><i style="width:${Math.min(100, 100 * e.completas / e.cota).toFixed(0)}%"></i></span>` : "—";
+      html += `<tr><td>${esc(e.nome)}</td><td>${esc(e.local)}</td><td class="n">${cota}</td><td class="n">${fmt(e.completas)}</td>` +
+              `<td class="n">${fmt(e.aprovadas)}</td><td class="n">${fmt(e.reprovadas)}</td><td class="n">${fmt(e.pendentes)}</td><td>${dataBR(e.ultima)}</td></tr>`;
+    }
+  }
+  $("linhas").innerHTML = html || `<tr><td colspan="8">Sem entrevistas ainda.</td></tr>`;
+}
+
+async function carregar() {
+  try {
+    const r = await fetch(`${API}/resumo`, { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro || r.status);
+    render(d);
+    return d;
+  } catch (e) {
+    $("atualizado").textContent = "Não consegui falar com o servidor agora. Tente de novo em instantes.";
+    return null;
+  }
+}
+
+function aviso(texto, tipo = "") { const m = $("msg"); m.textContent = texto; m.className = "msg " + tipo; }
+
+async function acompanhar() {
+  const btn = $("btn"), antes = ultimoCarimbo, inicio = Date.now();
+  let viuRodando = false;
+  btn.disabled = true;
+  aviso("Atualizando… pode levar alguns minutos.");
+  while (Date.now() - inicio < 40 * 60 * 1000) {
+    await new Promise((ok) => setTimeout(ok, 10000));
+    let s = null;
+    try { s = await (await fetch(`${API}/status`, { cache: "no-store" })).json(); } catch { continue; }
+    if (s.rodando) { viuRodando = true; continue; }
+    const d = await carregar();
+    if ((d && d.atualizado_em !== antes) || viuRodando) {
+      aviso("Base atualizada.", "ok");
+      btn.disabled = false;
+      return;
+    }
+  }
+  aviso("A atualização está demorando; os números aparecem aqui quando terminar.", "erro");
+  btn.disabled = false;
+}
+
+$("btn").addEventListener("click", async () => {
+  const btn = $("btn");
+  btn.disabled = true;
+  try {
+    const r = await fetch(`${API}/atualizar`, { method: "POST" });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 202) return acompanhar();
+    if (r.status === 409) { aviso("Já há uma atualização em andamento."); return acompanhar(); }
+    aviso(d.erro || `Não foi possível atualizar (erro ${r.status}).`, "erro");
+  } catch {
+    aviso("Não consegui falar com o servidor agora.", "erro");
+  }
+  btn.disabled = false;
+});
+
+carregar().then(async () => {
+  try {
+    const s = await (await fetch(`${API}/status`, { cache: "no-store" })).json();
+    if (s.rodando) acompanhar();
+  } catch {}
+});
+</script>
+</body>
+</html>
